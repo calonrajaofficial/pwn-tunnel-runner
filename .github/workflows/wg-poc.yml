@@ -1,0 +1,86 @@
+name: WireGuard PoC (dummy config)
+
+# Purpose: prove a GitHub-hosted Ubuntu runner can install WireGuard and
+# raise a wg0 interface — the missing piece for using it as the tunnel host
+# for Intigriti PWN (which mandates a WireGuard VPN). This workflow uses a
+# THROWAWAY dummy config only: freshly generated keys, endpoint
+# 203.0.113.1 (RFC 5737 TEST-NET-3, unreachable on purpose). No handshake
+# is expected; interface-UP is the proof. NO real credentials exist in
+# this repo. The real peer config, when this host is proven, goes in as a
+# GitHub Secret (base64), never committed, never printed.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wg-poc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install WireGuard
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wireguard
+          wg --version
+          uname -r
+
+      - name: Generate throwaway dummy keys (never printed)
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/wgtest"
+          wg genkey > "$RUNNER_TEMP/wgtest/dummy.key"
+          wg pubkey < "$RUNNER_TEMP/wgtest/dummy.key" > "$RUNNER_TEMP/wgtest/dummy.pub"
+          wg genkey | wg pubkey > "$RUNNER_TEMP/wgtest/peer.pub"
+          echo "dummy keys generated (contents never printed)"
+
+      - name: Write dummy wg0.conf (TEST-NET-3 endpoint, unreachable on purpose)
+        run: |
+          set -euo pipefail
+          # Dummy config only. Endpoint 203.0.113.1 is RFC 5737 TEST-NET-3.
+          # No real peer exists; no handshake expected. Interface-UP is the proof.
+          {
+            echo '[Interface]'
+            echo 'Address = 10.99.0.2/32'
+            printf 'PrivateKey = %s\n' "$(cat "$RUNNER_TEMP/wgtest/dummy.key")"
+            echo
+            echo '[Peer]'
+            printf 'PublicKey = %s\n' "$(cat "$RUNNER_TEMP/wgtest/peer.pub")"
+            echo 'Endpoint = 203.0.113.1:51820'
+            echo 'AllowedIPs = 10.99.0.0/24'
+            echo 'PersistentKeepalive = 25'
+          } | sudo tee /etc/wireguard/wg0.conf > /dev/null
+          sudo chmod 600 /etc/wireguard/wg0.conf
+          echo "dummy wg0.conf written (never printed)"
+
+      - name: Bring the tunnel up
+        run: |
+          sudo wg-quick up wg0
+          echo "wg-quick up exit code: $?"
+
+      - name: Prove interface wg0 is UP (fails the job if not)
+        run: |
+          set -euo pipefail
+          echo '--- wg show ---'
+          sudo wg show wg0
+          echo '--- ip addr ---'
+          ip addr show wg0
+          echo '--- routes via wg0 ---'
+          ip route show dev wg0 || true
+          echo '--- handshake state (expected: none, peer is unreachable dummy) ---'
+          sudo wg show wg0 latest-handshakes || true
+          test "$(ip -o link show wg0 | grep -c 'state UP')" = "1"
+          echo 'PROOF: wg0 interface is UP'
+
+      - name: Prove normal internet still works (AllowedIPs is narrow)
+        run: |
+          curl -s -m 15 -o /dev/null -w 'github api http=%{http_code}\n' https://api.github.com/meta
+
+      - name: Bring the tunnel down (always)
+        if: always()
+        run: sudo wg-quick down wg0 || true
