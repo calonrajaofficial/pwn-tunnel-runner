@@ -1,4 +1,4 @@
-# pwn-runner
+# pwn-tunnel-runner
 
 PoC: prove a **GitHub-hosted Ubuntu runner** can be the WireGuard tunnel host
 for **Intigriti PWN** (Tier 2, up to €13.337), which mandates a WireGuard VPN.
