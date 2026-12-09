@@ -10,7 +10,7 @@ name: PWN tunnel (real peer config)
 #   (base64 of the WireGuard .conf). It is NEVER committed, NEVER printed.
 # - This workflow never cats the config, never runs `wg show` (that would
 #   print keys/endpoint), and never echoes the secret. GitHub also masks
-#   secret values in logs automatically. `wg show wg0 interfaces` prints
+#   secret values in logs automatically. `wg show interfaces` prints
 #   only the interface name. `ip addr` prints only the tunnel address.
 # - Traffic through the tunnel is capped at a few requests, paced >=1s
 #   apart (PWN limit is 10 req/s).
@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           echo '--- interfaces ---'
-          sudo wg show wg0 interfaces
+          sudo wg show interfaces
           echo '--- ip addr ---'
           ip addr show wg0
           echo '--- routes via wg0 ---'
