@@ -74,7 +74,9 @@ jobs:
           ip route show dev wg0 || true
           echo '--- handshake state (expected: none, peer is unreachable dummy) ---'
           sudo wg show wg0 latest-handshakes || true
-          test "$(ip -o link show wg0 | grep -c 'state UP')" = "1"
+          # WireGuard interfaces report state UNKNOWN even when UP (flags
+          # show UP,LOWER_UP and the address is assigned) — test the flags.
+          ip link show wg0 | grep -q 'UP,LOWER_UP'
           echo 'PROOF: wg0 interface is UP'
 
       - name: Prove normal internet still works (AllowedIPs is narrow)
