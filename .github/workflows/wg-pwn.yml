@@ -1,0 +1,91 @@
+---
+name: PWN tunnel (real peer config)
+
+# Purpose: bring up the REAL Intigriti PWN WireGuard peer on a GitHub-hosted
+# Ubuntu runner and prove app.pwn.intigriti.rocks is reachable through the
+# tunnel with the mandatory x-intigriti-username header.
+#
+# SECURITY — read before editing:
+# - The real peer config lives ONLY in the repo secret PWN_PEER_CONF
+#   (base64 of the WireGuard .conf). It is NEVER committed, NEVER printed.
+# - This workflow never cats the config, never runs `wg show` (that would
+#   print keys/endpoint), and never echoes the secret. GitHub also masks
+#   secret values in logs automatically. `wg show wg0 interfaces` prints
+#   only the interface name. `ip addr` prints only the tunnel address.
+# - Traffic through the tunnel is capped at a few requests, paced >=1s
+#   apart (PWN limit is 10 req/s).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/wg-pwn.yml
+
+permissions:
+  contents: read
+
+jobs:
+  pwn-tunnel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install WireGuard
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wireguard
+          wg --version
+
+      - name: Decode peer config from secret (never printed)
+        env:
+          PWN_PEER_CONF_B64: ${{ secrets.PWN_PEER_CONF }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PWN_PEER_CONF_B64:-}" ]; then
+            echo "ERROR: secret PWN_PEER_CONF is empty or missing" >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$PWN_PEER_CONF_B64" | base64 -d | sudo tee /etc/wireguard/wg0.conf > /dev/null
+          sudo chmod 600 /etc/wireguard/wg0.conf
+          echo "wg0.conf written from secret (contents never printed)"
+
+      - name: Bring the tunnel up
+        run: |
+          sudo wg-quick up wg0
+          echo "wg-quick up exit code: $?"
+
+      - name: Prove interface wg0 is UP (fails the job if not)
+        run: |
+          set -euo pipefail
+          echo '--- interfaces ---'
+          sudo wg show wg0 interfaces
+          echo '--- ip addr ---'
+          ip addr show wg0
+          echo '--- routes via wg0 ---'
+          ip route show dev wg0 || true
+          # WireGuard interfaces report state UNKNOWN even when UP (flags
+          # show UP,LOWER_UP and the address is assigned) — test the flags.
+          ip link show wg0 | grep -q 'UP,LOWER_UP'
+          echo 'PROOF: wg0 interface is UP'
+
+      - name: Connectivity test through the tunnel (paced, <=10 req/s)
+        run: |
+          set -euo pipefail
+          echo '--- app.pwn.intigriti.rocks (via tunnel, with header) ---'
+          curl -s -m 20 -o /dev/null -w 'app http=%{http_code}\n' \
+            -H 'x-intigriti-username: calonrajaofficial' \
+            https://app.pwn.intigriti.rocks/
+          sleep 2
+          echo '--- login.pwn.intigriti.rocks (via tunnel, with header) ---'
+          curl -s -m 20 -o /dev/null -w 'login http=%{http_code}\n' \
+            -H 'x-intigriti-username: calonrajaofficial' \
+            https://login.pwn.intigriti.rocks/
+          sleep 2
+          echo '--- normal internet still works (AllowedIPs is narrow) ---'
+          curl -s -m 15 -o /dev/null -w 'github api http=%{http_code}\n' https://api.github.com/meta
+
+      - name: Bring the tunnel down (always)
+        if: always()
+        run: sudo wg-quick down wg0 || true
+---
